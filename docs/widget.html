@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printer Buddy widget</title>
+<style>
+  body { font:16px/1.4 -apple-system, system-ui, sans-serif; margin:16px; }
+  button { font:inherit; width:100%; min-height:52px; border-radius:12px; }
+  textarea { width:100%; height:50vh; font:12px ui-monospace, monospace; margin-top:12px; }
+</style>
+</head>
+<body>
+<h1>Widget script</h1>
+<p>Copy it, then paste it into a new script in the Scriptable app. Run it once there to sign in.</p>
+<button id="copy">Copy script</button>
+<textarea id="code" readonly aria-label="Widget script">Loading…</textarea>
+<script type="module">
+import { firebaseConfig } from "./config.js";
+const code = document.getElementById("code");
+const script = await (await fetch("widget.js", { cache:"no-store" })).text();
+code.value = script.replace("__APP__", new URL("./", location.href).href)
+  .replace("__API_KEY__", firebaseConfig.apiKey).replace("__PROJECT__", firebaseConfig.projectId);
+document.getElementById("copy").onclick = async e => {
+  try { await navigator.clipboard.writeText(code.value); e.target.textContent = "Copied"; }
+  catch { code.select(); e.target.textContent = "Select all and copy"; }
+};
+</script>
+</body>
+</html>

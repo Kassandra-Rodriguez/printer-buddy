@@ -1,0 +1,7 @@
+# Only the online app is published. Everything else stays on this computer.
+/*
+!/.gitignore
+!/README.md
+!/firestore.rules
+!/docs/
+.DS_Store

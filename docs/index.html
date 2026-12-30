@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Printer Buddy</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --ink:#111827; --dim:#6b7280; --line:#d1d5db; --accent:#2563eb; --ok:#15803d; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --card:#1a1d24; --ink:#f3f4f6; --dim:#9ca3af; --line:#374151; --accent:#60a5fa; --ok:#4ade80; --bad:#f87171; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 -apple-system, system-ui, sans-serif; }
+  header { display:flex; gap:12px; align-items:baseline; justify-content:space-between; flex-wrap:wrap;
+    padding:max(14px, env(safe-area-inset-top)) 16px 12px; }
+  h1 { font-size:20px; margin:0; }
+  #count { color:var(--dim); font-size:14px; }
+  .layout { display:flex; align-items:flex-start; }
+  main { flex:1; min-width:0; display:grid; gap:10px; padding:0 12px 32px; grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  button, input, textarea { font:inherit; color:inherit; }
+  button { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-height:44px; cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
+  .primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .danger { color:var(--bad); }
+  input, textarea { width:100%; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  input[type="color"] { width:72px; height:44px; padding:4px; flex:none; }
+  select { width:100%; min-height:52px; font:inherit; font-size:22px; font-weight:700; color:inherit;
+    background:var(--card); border:1px solid var(--line); border-radius:12px; padding:0 12px; }
+  .tile { display:flex; flex-direction:column; gap:8px; align-items:stretch; justify-content:flex-start;
+    text-align:left; padding:10px; border-width:2px; border-radius:14px; min-width:0; }
+  .tile.prepped { border-color:var(--ok); }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .name { font-weight:700; font-size:20px; }
+  .badge { font-size:12px; font-weight:600; color:var(--dim); }
+  .prepped .badge { color:var(--ok); }
+  .dim { color:var(--dim); font-size:13px; }
+  .clip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .slots { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:5px; }
+  .slot { text-align:center; font-size:11px; }
+  .chip { display:block; height:40px; border-radius:8px; border:1px solid var(--line); margin-bottom:2px; }
+  .num { display:inline-block; min-width:20px; margin-top:9px; padding:0 4px; border-radius:6px;
+    background:rgba(0,0,0,.7); color:#fff; font-size:13px; font-weight:700; line-height:20px; }
+  .chip.none { background:repeating-linear-gradient(45deg, transparent 0 6px, var(--line) 6px 8px); }
+  /* Phone: the panel covers the screen only after you tap a printer. */
+  #editor { display:none; position:fixed; inset:0; z-index:1; overflow:auto; background:var(--bg);
+    padding:max(12px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+  body.sheet { overflow:hidden; }
+  body.sheet #editor { display:block; }
+  .top { display:flex; gap:8px; position:sticky; top:0; background:var(--bg); padding:4px 0; }
+  /* Tablet and laptop: the panel sits beside the wall. */
+  @media (min-width:700px) {
+    main { grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); }
+    #editor { display:block; position:sticky; top:0; width:340px; flex:none; height:100vh; height:100dvh;
+      border-left:1px solid var(--line); }
+    body.sheet { overflow:auto; }
+    .done { display:none; }
+  }
+  @media (min-width:1100px) {
+    main { grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); }
+    #editor { width:400px; }
+  }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:18px 0 8px; }
+  .choices { display:flex; flex-wrap:wrap; gap:8px; }
+  .swatches { display:grid; grid-template-columns:repeat(auto-fill, minmax(62px, 1fr)); gap:8px; }
+  .swatches button { padding:6px 2px; font-size:11px; }
+  .swatches span { display:block; height:28px; border-radius:6px; border:1px solid var(--line); margin-bottom:4px; }
+  .slotpick button { flex:1; padding:6px; font-size:12px; }
+  .addcolor { display:flex; gap:8px; }
+  .addcolor input:not([type="color"]) { flex:1; min-width:0; }
+  #signin { max-width:380px; margin:0 auto; padding:0 16px; }
+  #signin input { margin-bottom:10px; min-height:48px; }
+  #signin button { width:100%; margin-bottom:10px; }
+  #message { color:var(--bad); }
+  [hidden] { display:none !important; }
+  .link { background:none; border:0; min-height:32px; padding:0; color:var(--accent); font-size:14px; }
+  #signin .link { width:100%; }
+  #status { color:var(--bad); font-size:13px; text-align:right; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Printer Buddy</h1>
+  <span id="count"></span>
+  <div id="status" role="status"></div>
+  <button id="signout" class="link" hidden>Sign out</button>
+</header>
+<form id="signin" hidden>
+  <p>Sign in to see your printers.</p>
+  <input id="email" type="email" placeholder="Email" autocomplete="username" aria-label="Email" required>
+  <input id="password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" aria-label="Password" minlength="6" required>
+  <button class="primary">Sign in</button>
+  <button type="button" id="create">Create account</button>
+  <button type="button" id="forgot" class="link">Forgot password?</button>
+  <p id="message" role="alert"></p>
+</form>
+<div class="layout" id="app" hidden>
+  <main id="board"></main>
+  <aside id="editor" aria-label="Printer details"></aside>
+</div>
+
+<script type="module">
+import * as store from "./store.js";
+const COLORS = [["Black","#111111"],["White","#ffffff"],["Gray","#8e9089"],["Silver","#c4c7cc"],["Red","#c12e1f"],
+  ["Orange","#ff6a13"],["Yellow","#f4ee2a"],["Green","#00ae42"],["Blue","#0a2989"],["Light blue","#56b7e6"],
+  ["Purple","#5e43b7"],["Pink","#f55a74"],["Brown","#9d432c"],["Beige","#e8dbb7"],["Gold","#c9a13b"]];
+const MATERIALS = ["PLA","PETG","ABS","ASA","TPU","PA","PC","Support","Other"];
+const PLATES = ["Textured PEI","Smooth PEI","Cool Plate","SuperTack","Engineering","High Temp","Other"];
+
+let printers = [], myColors = [], openId = null, slotAt = [0, 0];
+const timers = new Map();   // printers waiting a moment before being saved
+
+const draft = { hex:"#888888", name:"" };   // the color being added
+const $ = id => document.getElementById(id);
+const byId = id => printers.find(p => p.id === id);
+
+// Build an element. Text is always added as text, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids.filter(k => k !== null && k !== false));
+  return node;
+}
+
+function chip(slot) {
+  const c = el("span", { className: "chip" + (slot.color ? "" : " none") });
+  if (slot.color) c.style.background = slot.color;
+  return c;
+}
+
+// Slot number on its own dark tag, so it reads on any filament color.
+function numbered(c, n) {
+  c.append(el("span", { className:"num", textContent: n }));
+  return c;
+}
+
+function ago(ms) {
+  if (!ms) return "Not set up yet";
+  const d = new Date(ms), today = d.toDateString() === new Date().toDateString();
+  const time = d.toLocaleTimeString([], { hour:"numeric", minute:"2-digit" });
+  return "Updated " + (today ? "today " : d.toLocaleDateString([], { month:"short", day:"numeric" }) + " ") + time;
+}
+
+const inOrder = () => [...printers].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
+
+function tile(p) {
+  return el("button", { className: "tile" + (p.prepped ? " prepped" : ""), ariaPressed: String(p.id === openId),
+      onclick: () => openEditor(p.id) },
+    el("span", { className:"row" },
+      el("span", { className:"name", textContent: p.name }),
+      el("span", { className:"badge", textContent: p.prepped ? "✓ Prepped" : "" })),
+    ...p.units.map(unit => el("span", { className:"slots" }, ...unit.map((s, n) =>
+      el("span", { className:"slot", title: `Slot ${n + 1}: ` + (s.color ? `${s.name} ${s.material}` : "Empty") },
+        numbered(chip(s), n + 1),
+        el("span", { className:"dim clip", textContent: s.material || "—" }))))),
+    el("span", { className:"dim clip", textContent: p.plate || "No plate set" }),
+    p.job && el("span", { className:"dim clip", textContent: p.job }));
+}
+
+const emptySlot = () => ({ color:"", name:"", material:"" });
+const blank = n => ({ id:"PF" + n, name:"PF" + n, plate:"", units:[[1,2,3,4].map(emptySlot)],
+  job:"", notes:"", prepped:false, updated:0 });
+const farm = () => Array.from({ length:12 }, (_, i) => blank(i + 1));
+
+function renderBoard() {
+  if (!byId(openId)) openId = inOrder()[0]?.id ?? null;
+  $("board").replaceChildren(...inOrder().map(tile));
+  $("count").textContent = `${printers.filter(p => p.prepped).length} of ${printers.length} prepped`;
+}
+
+function changed(p, redraw = true) {
+  p.updated = Date.now();
+  clearTimeout(timers.get(p.id));
+  timers.set(p.id, setTimeout(() => save(p), 400));   // don't save on every keystroke
+  renderBoard();
+  if (redraw) renderEditor();
+}
+
+function save(p) {
+  clearTimeout(timers.get(p.id));
+  timers.delete(p.id);
+  // Don't wait for this: offline, it finishes only once the signal returns.
+  store.savePrinter(p).catch(() => { $("status").textContent = "Couldn't save. Try signing in again."; });
+}
+
+const flush = () => [...timers.keys()].forEach(id => save(byId(id)));
+
+function showPrinters(saved, { waiting, fromCache }) {
+  const open = byId(openId);
+  const found = new Map(saved.map(p => [p.id, p]));
+  // Keep our own copy unless another device really changed it. The edit
+  // screen holds on to these objects, so swapping them loses taps.
+  printers = farm().map(empty => {
+    const mine = byId(empty.id), theirs = found.get(empty.id) || empty;
+    return mine && (timers.has(mine.id) || mine.updated === theirs.updated) ? mine : theirs;
+  });
+  renderBoard();
+  $("status").textContent = waiting && (fromCache || !navigator.onLine) ? "Will sync when you're back online" : "";
+  if (byId(openId) !== open) renderEditor();
+}
+
+function showColors(colors) {
+  myColors = colors.sort((a, b) => a.name.localeCompare(b.name));
+  renderEditor();
+}
+
+function choices(options, selected, pick) {
+  return el("div", { className:"choices" }, ...options.map(o =>
+    el("button", { textContent:o, ariaPressed:String(o === selected), onclick: () => pick(o === selected ? "" : o) })));
+}
+
+function field(p, key, label, max, tag = "input") {
+  const input = el(tag, { value: p[key], maxLength: max, ariaLabel: label });
+  input.oninput = () => { byId(p.id)[key] = input.value; changed(byId(p.id), false); };
+  return [el("h2", { textContent: label }), input];
+}
+
+function renderEditor() {
+  const p = byId(openId);
+  if (!p) return;
+  const [u, i] = slotAt, slot = p.units[u][i], dlg = $("editor");
+  const scroll = dlg.scrollTop;
+  const set = values => { Object.assign(slot, values); changed(p); };
+
+  const picker = el("input", { type:"color", value: draft.hex, ariaLabel:"New color" });
+  picker.oninput = () => { draft.hex = picker.value; };
+  const newName = el("input", { value: draft.name, maxLength:30, placeholder:"Name, e.g. Silk copper", ariaLabel:"New color name" });
+  newName.oninput = () => { draft.name = newName.value; };
+  const isPicked = c => slot.color === c.hex && slot.name === c.name;
+  const mine = myColors.find(isPicked);
+
+  const pick = el("select", { ariaLabel:"Printer", onchange: e => openEditor(e.target.value) },
+    ...inOrder().map(x => el("option", { value:x.id, textContent:x.name, selected: x.id === p.id })));
+
+  dlg.replaceChildren(
+    el("div", { className:"top" }, pick,
+      el("button", { className:"primary done", textContent:"Done", onclick: closeSheet })),
+    el("p", { className:"dim", textContent: ago(p.updated) }),
+
+    el("h2", { textContent:"Tap a slot, then pick its color and material" }),
+    ...p.units.map((unit, un) => el("div", {},
+      p.units.length > 1 && el("div", { className:"dim", textContent:"AMS " + (un + 1) }),
+      el("div", { className:"choices slotpick" }, ...unit.map((s, sn) =>
+        el("button", { ariaPressed:String(un === u && sn === i), onclick: () => { slotAt = [un, sn]; renderEditor(); } },
+          chip(s), "Slot " + (sn + 1), el("div", { className:"dim", textContent: s.material || "—" })))))),
+
+    el("h2", { textContent:`Color for slot ${i + 1}` }),
+    el("div", { className:"swatches" }, ...[...COLORS.map(([name, hex]) => ({ name, hex })), ...myColors].map(c => {
+      const dot = el("span"); dot.style.background = c.hex;
+      return el("button", { ariaPressed:String(isPicked(c)), onclick: () => set({ color:c.hex, name:c.name }) }, dot, c.name);
+    })),
+    mine ? el("p", {}, el("button", { className:"danger", textContent:`Remove “${mine.name}” from my colors`,
+      onclick: () => removeColor(mine) })) : "",
+    el("h2", { textContent:"Add a color" }),
+    el("div", { className:"addcolor" }, picker, newName,
+      el("button", { textContent:"Add", onclick: () => addColor(slot, p) })),
+
+    el("h2", { textContent:"Material" }),
+    choices(MATERIALS, slot.material, material => set({ material })),
+    el("p", {}, el("button", { textContent:"Empty this slot", onclick: () => set({ color:"", name:"", material:"" }) })),
+
+    el("h2", { textContent:"Plate on the printer" }),
+    choices(PLATES, p.plate, plate => { p.plate = plate; changed(p); }),
+    ...field(p, "job", "What you're printing", 100),
+    ...field(p, "notes", "Notes", 500, "textarea"),
+
+    el("h2", { textContent:"AMS units" }),
+    el("div", { className:"choices" },
+      p.units.length < 4 && el("button", { textContent:"+ Add AMS", onclick: () => {
+        p.units.push([0,1,2,3].map(() => ({ color:"", name:"", material:"" }))); changed(p); } }),
+      p.units.length > 1 && el("button", { textContent:"Remove last AMS", onclick: () => {
+        if (!confirm("Remove the last AMS and its slot notes?")) return;
+        p.units.pop(); if (slotAt[0] >= p.units.length) slotAt = [0, 0]; changed(p); } })),
+
+    el("p", {}, el("button", { className:"primary", ariaPressed:String(p.prepped),
+      textContent: p.prepped ? "✓ Prepped (tap to undo)" : "Mark as prepped",
+      onclick: () => { p.prepped = !p.prepped; changed(p); } })));
+  dlg.scrollTop = scroll;
+}
+
+function addColor(slot, p) {
+  const name = draft.name.trim();
+  if (!name) return alert("Give the color a name first.");
+  // Same name again means "change that color".
+  const old = myColors.find(c => c.name.toLowerCase() === name.toLowerCase());
+  const color = { id: old?.id || crypto.randomUUID().slice(0, 8), name, hex: draft.hex };
+  store.saveColor(color).catch(() => alert("Couldn't save the color."));
+  draft.name = "";
+  Object.assign(slot, { color: color.hex, name: color.name });
+  changed(p);
+}
+
+function removeColor(color) {
+  if (!confirm(`Remove ${color.name} from your colors? Printers already using it keep it.`)) return;
+  store.deleteColor(color.id).catch(() => alert("Couldn't remove the color."));
+}
+
+function openEditor(id) {
+  if (id !== openId) slotAt = [0, 0];
+  const fresh = id !== openId || !document.body.classList.contains("sheet");
+  openId = id;
+  document.body.classList.add("sheet");   // only has an effect on phones
+  renderBoard();
+  renderEditor();
+  if (fresh) $("editor").scrollTop = 0;
+}
+
+function closeSheet() {
+  document.body.classList.remove("sheet");
+  flush();
+}
+
+// Save anything still waiting when the app is put away.
+document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+window.addEventListener("pagehide", flush);
+
+const problem = () => { $("status").textContent = "Can't load your printers. Check the database rules."; };
+
+async function account(action) {
+  const email = $("email").value.trim(), password = $("password").value;
+  $("message").textContent = "";
+  try { await action(email, password); }
+  catch (e) {
+    $("message").textContent = {
+      "auth/invalid-credential": "That email and password don't match.",
+      "auth/email-already-in-use": "That email already has an account. Tap Sign in.",
+      "auth/weak-password": "Use at least 6 characters.",
+      "auth/invalid-email": "Check the email address.",
+      "auth/missing-password": "Type a password.",
+      "auth/admin-restricted-operation": "New accounts are turned off.",
+    }[e.code] || "That didn't work. Check your connection and try again.";
+  }
+}
+
+if (!store.configured) {
+  $("signin").hidden = false;
+  $("signin").replaceChildren(el("p", { textContent:"Printer Buddy isn't connected to its database yet. Add your Firebase settings to config.js." }));
+} else {
+  $("signin").onsubmit = e => { e.preventDefault(); account(store.signIn); };
+  $("create").onclick = () => { if ($("signin").reportValidity()) account(store.signUp); };
+  $("forgot").onclick = () => account(async email => {
+    await store.resetPassword(email);
+    $("message").textContent = "If that email has an account, a reset link is on its way.";
+  });
+  $("signout").onclick = () => { if (confirm("Sign out of Printer Buddy on this device?")) { flush(); store.signOut(); } };
+  store.onUser(user => {
+    $("signin").hidden = !!user;
+    $("app").hidden = $("signout").hidden = !user;
+    printers = []; myColors = []; openId = null;
+    document.body.classList.remove("sheet");
+    if (!user) { $("board").replaceChildren(); $("editor").replaceChildren(); $("count").textContent = ""; return; }
+    $("password").value = "";
+    printers = farm(); renderBoard(); renderEditor();
+    store.watch({ printers: showPrinters, colors: showColors, problem });
+  });
+}
+</script>
+</body>
+</html>
