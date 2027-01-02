@@ -17,7 +17,8 @@
   h1 { font-size:20px; margin:0; }
   #count { color:var(--dim); font-size:14px; }
   .layout { display:flex; align-items:flex-start; }
-  main { flex:1; min-width:0; display:grid; gap:10px; padding:0 12px 32px; grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .wall { flex:1; min-width:0; }
+  main { display:grid; gap:10px; padding:0 12px 32px; grid-template-columns:repeat(2, minmax(0, 1fr)); }
   button, input, textarea { font:inherit; color:inherit; }
   button { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-height:44px; cursor:pointer; }
   button[aria-pressed="true"] { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
@@ -42,6 +43,14 @@
   .num { display:inline-block; min-width:20px; margin-top:9px; padding:0 4px; border-radius:6px;
     background:rgba(0,0,0,.7); color:#fff; font-size:13px; font-weight:700; line-height:20px; }
   .chip.none { background:repeating-linear-gradient(45deg, transparent 0 6px, var(--line) 6px 8px); }
+  #todo { margin:0 12px 10px; padding:12px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
+  #todo .row strong { font-size:16px; }
+  #todolist button { display:flex; gap:10px; align-items:center; width:100%; margin-top:8px; padding:6px 0; text-align:left; border:0; background:none; }
+  .box { width:28px; height:28px; flex:none; border:2px solid var(--dim); border-radius:8px; }
+  .dot { width:20px; height:20px; flex:none; border:1px solid var(--line); border-radius:5px; }
+  .what { flex:1; min-width:0; overflow-wrap:anywhere; }
+  #todoform { display:flex; gap:8px; margin-top:10px; }
+  #todoform input { flex:1; min-width:0; }
   /* Phone: the panel covers the screen only after you tap a printer. */
   #editor { display:none; position:fixed; inset:0; z-index:1; overflow:auto; background:var(--bg);
     padding:max(12px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
@@ -95,7 +104,17 @@
   <p id="message" role="alert"></p>
 </form>
 <div class="layout" id="app" hidden>
-  <main id="board"></main>
+  <div class="wall">
+    <section id="todo" aria-label="Colors to set up">
+      <div class="row"><strong>To set up</strong><span id="todocount" class="dim"></span></div>
+      <div id="todolist"></div>
+      <form id="todoform">
+        <input id="todotext" placeholder="Type a color, e.g. Green PLA" aria-label="Color to set up" maxlength="80" autocomplete="off" enterkeyhint="done">
+        <button class="primary">Add</button>
+      </form>
+    </section>
+    <main id="board"></main>
+  </div>
   <aside id="editor" aria-label="Printer details"></aside>
 </div>
 
@@ -107,7 +126,7 @@ const COLORS = [["Black","#111111"],["White","#ffffff"],["Gray","#8e9089"],["Sil
 const MATERIALS = ["PLA","PETG","ABS","ASA","TPU","PA","PC","Support","Other"];
 const PLATES = ["Textured PEI","Smooth PEI","Cool Plate","SuperTack","Engineering","High Temp","Other"];
 
-let printers = [], myColors = [], openId = null, slotAt = [0, 0];
+let printers = [], myColors = [], todo = [], openId = null, slotAt = [0, 0];
 const timers = new Map();   // printers waiting a moment before being saved
 
 const draft = { hex:"#888888", name:"" };   // the color being added
@@ -200,8 +219,42 @@ function showPrinters(saved, { waiting, fromCache }) {
 
 function showColors(colors) {
   myColors = colors.sort((a, b) => a.name.localeCompare(b.name));
+  renderTodo();
   renderEditor();
 }
+
+// The color a line mentions, if any. Longest name first, so "Light blue" beats "Blue".
+function swatchFor(text) {
+  const known = [...myColors, ...COLORS.map(([name, hex]) => ({ name, hex }))].sort((a, b) => b.name.length - a.name.length);
+  const words = " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
+  return known.find(c => words.includes(" " + c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " "));
+}
+
+// Colors to get ready before printing. Tapping one removes it.
+function renderTodo() {
+  $("todocount").textContent = todo.length ? `${todo.length} left · tap to remove` : "Nothing on the list";
+  $("todolist").replaceChildren(...todo.map(item => {
+    const dot = el("span", { className:"dot" }), color = swatchFor(item.text);
+    if (color) dot.style.background = color.hex;
+    return el("button", { type:"button", ariaLabel:"Remove " + item.text,
+        onclick: () => store.deleteTodo(item.id).catch(() => alert("Couldn't remove that.")) },
+      el("span", { className:"box" }), dot, el("span", { className:"what", textContent: item.text }));
+  }));
+}
+
+function showTodo(items) {
+  todo = items.sort((a, b) => a.at - b.at);
+  renderTodo();
+}
+
+$("todoform").onsubmit = e => {
+  e.preventDefault();
+  const text = $("todotext").value.trim();
+  if (!text) return;
+  // Not awaited: offline, it finishes only once the signal returns.
+  store.saveTodo({ id: crypto.randomUUID().slice(0, 8), text, at: Date.now() }).catch(() => alert("Couldn't save that."));
+  $("todotext").value = "";
+};
 
 function choices(options, selected, pick) {
   return el("div", { className:"choices" }, ...options.map(o =>
@@ -345,12 +398,13 @@ if (!store.configured) {
   store.onUser(user => {
     $("signin").hidden = !!user;
     $("app").hidden = $("signout").hidden = !user;
-    printers = []; myColors = []; openId = null;
+    printers = []; myColors = []; todo = []; openId = null;
+    $("todotext").value = "";
     document.body.classList.remove("sheet");
     if (!user) { $("board").replaceChildren(); $("editor").replaceChildren(); $("count").textContent = ""; return; }
     $("password").value = "";
-    printers = farm(); renderBoard(); renderEditor();
-    store.watch({ printers: showPrinters, colors: showColors, problem });
+    printers = farm(); renderBoard(); renderTodo(); renderEditor();
+    store.watch({ printers: showPrinters, colors: showColors, todo: showTodo, problem });
   });
 }
 </script>

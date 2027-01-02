@@ -26,13 +26,14 @@ export const signOut = () => { stop(); return firebaseSignOut(auth); };
 const toCloud = p => ({ ...p, units: p.units.map(slots => ({ slots })) });
 const fromCloud = p => ({ ...p, units: p.units.map(u => u.slots) });
 
-export function watch({ printers, colors, problem }) {
+export function watch({ printers, colors, todo, problem }) {
   stop();
   stops = [
     onSnapshot(collection(db, "users", uid, "printers"), { includeMetadataChanges: true },
       snap => printers(snap.docs.map(d => fromCloud(d.data())),
         { waiting: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache }), problem),
     onSnapshot(collection(db, "users", uid, "colors"), snap => colors(snap.docs.map(d => d.data())), problem),
+    onSnapshot(collection(db, "users", uid, "todo"), snap => todo(snap.docs.map(d => d.data())), problem),
   ];
 }
 function stop() { stops.forEach(s => s()); stops = []; }
@@ -40,3 +41,5 @@ function stop() { stops.forEach(s => s()); stops = []; }
 export const savePrinter = p => setDoc(doc(db, "users", uid, "printers", p.id), toCloud(p));
 export const saveColor = c => setDoc(doc(db, "users", uid, "colors", c.id), c);
 export const deleteColor = id => deleteDoc(doc(db, "users", uid, "colors", id));
+export const saveTodo = t => setDoc(doc(db, "users", uid, "todo", t.id), t);
+export const deleteTodo = id => deleteDoc(doc(db, "users", uid, "todo", id));
