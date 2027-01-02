@@ -43,14 +43,25 @@
   .num { display:inline-block; min-width:20px; margin-top:9px; padding:0 4px; border-radius:6px;
     background:rgba(0,0,0,.7); color:#fff; font-size:13px; font-weight:700; line-height:20px; }
   .chip.none { background:repeating-linear-gradient(45deg, transparent 0 6px, var(--line) 6px 8px); }
-  #todo { margin:0 12px 10px; padding:12px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
-  #todo .row strong { font-size:16px; }
-  #todolist button { display:flex; gap:10px; align-items:center; width:100%; margin-top:8px; padding:6px 0; text-align:left; border:0; background:none; }
-  .box { width:28px; height:28px; flex:none; border:2px solid var(--dim); border-radius:8px; }
-  .dot { width:20px; height:20px; flex:none; border:1px solid var(--line); border-radius:5px; }
-  .what { flex:1; min-width:0; overflow-wrap:anywhere; }
-  #todoundo { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:8px; }
+  #todo { margin:0 12px 12px; padding:14px; background:var(--card); border:1px solid var(--line); border-radius:18px; overflow:hidden; }
+  #todo .row strong { font-size:17px; }
+  .item { overflow:hidden; margin-top:10px; animation:arrive .3s ease; }
+  .item button { display:flex; gap:14px; align-items:center; width:100%; padding:4px 0; text-align:left; border:0; background:none; -webkit-tap-highlight-color:transparent; }
+  .tick { width:32px; height:32px; flex:none; display:flex; align-items:center; justify-content:center; border:2px solid var(--dim); border-radius:50%; font-weight:800; color:transparent;
+    transition:transform .25s cubic-bezier(.3,1.8,.5,1), background .2s, border-color .2s; }
+  .ticked .tick { background:var(--ok); border-color:var(--ok); color:var(--card); transform:scale(1.25); }
+  .what { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; overflow-wrap:anywhere; }
+  .what small { font-size:14px; color:var(--dim); }
+  .set { display:flex; gap:6px; }
+  .dot { width:34px; height:34px; display:flex; align-items:center; justify-content:center; border:1px solid var(--dim); border-radius:8px; font-size:14px; color:var(--dim); }
+  .dot.none { border:1px dashed var(--line); }
+  .allset { padding:14px 0 4px; text-align:center; color:var(--ok); font-weight:700; }
+  #todoundo { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:10px; padding:4px 4px 4px 14px; border:1px solid var(--line); border-radius:14px; background:var(--bg); animation:arrive .25s ease; }
   #todoundo span { min-width:0; overflow-wrap:anywhere; }
+  #todoundo button { border:0; background:none; color:var(--accent); font-weight:700; }
+  #todonote { margin:8px 0 0; color:var(--bad); font-size:14px; }
+  @keyframes arrive { from { opacity:0; transform:translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { .item, #todoundo { animation:none; } .tick { transition:none; } }
   #todoform { display:flex; gap:8px; margin-top:10px; }
   #todoform input { flex:1; min-width:0; }
   /* Phone: the panel covers the screen only after you tap a printer. */
@@ -115,9 +126,10 @@
         <button type="button" id="undo">Undo</button>
       </div>
       <form id="todoform">
-        <input id="todotext" placeholder="Type a color, e.g. Green PLA" aria-label="Color to set up" maxlength="80" autocomplete="off" enterkeyhint="done">
+        <input id="todotext" placeholder="1–4 colors, e.g. Red, Pink" aria-label="Colors for one printer, separated by commas" maxlength="80" autocomplete="off" enterkeyhint="done">
         <button class="primary">Add</button>
       </form>
+      <p id="todonote" role="alert" hidden></p>
     </section>
     <main id="board"></main>
   </div>
@@ -134,6 +146,7 @@ const PLATES = ["Textured PEI","Smooth PEI","Cool Plate","SuperTack","Engineerin
 
 let printers = [], myColors = [], todo = [], removed = [], openId = null, slotAt = [0, 0];
 const timers = new Map();   // printers waiting a moment before being saved
+const leaving = new Set();   // list lines still sliding away
 
 const draft = { hex:"#888888", name:"" };   // the color being added
 const $ = id => document.getElementById(id);
@@ -229,27 +242,77 @@ function showColors(colors) {
   renderEditor();
 }
 
-// The color a line mentions, if any. Longest name first, so "Light blue" beats "Blue".
+// The color a name mentions, if any. Longest name first, so "Light blue" beats "Blue".
 function swatchFor(text) {
+  const plain = t => " " + t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
   const known = [...myColors, ...COLORS.map(([name, hex]) => ({ name, hex }))].sort((a, b) => b.name.length - a.name.length);
-  const words = " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
-  return known.find(c => words.includes(" " + c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " "));
+  return known.find(c => plain(text).includes(plain(c.name)));
 }
 
-// Colors to get ready before printing. Tapping one removes it.
-function renderTodo() {
-  $("todocount").textContent = todo.length ? `${todo.length} left · tap to remove` : "Nothing on the list";
-  $("todolist").replaceChildren(...todo.map(item => {
-    const dot = el("span", { className:"dot" }), color = swatchFor(item.text);
+// A line is one printer's worth: colors separated by commas, up to four for one AMS.
+const colorsIn = text => text.split(/[,+&\/]/).map(c => c.trim()).filter(Boolean);
+
+function swatches(text) {
+  const names = colorsIn(text);
+  return [0, 1, 2, 3].map(n => {
+    const dot = el("span", { className:"dot" + (names[n] ? "" : " none") });
+    const color = names[n] && swatchFor(names[n]);
     if (color) dot.style.background = color.hex;
-    return el("button", { type:"button", ariaLabel:"Remove " + item.text,
-        onclick: () => {
-          removed.push(item);
-          showUndo();
-          store.deleteTodo(item.id).catch(() => alert("Couldn't remove that."));
-        } },
-      el("span", { className:"box" }), dot, el("span", { className:"what", textContent: item.text }));
-  }));
+    else if (names[n]) dot.textContent = "?";   // a color the app doesn't know
+    return dot;
+  });
+}
+
+function todoRow(item) {
+  const button = el("button", { type:"button", ariaLabel:"Done, remove " + item.text, onclick: () => tick(item, row) },
+    el("span", { className:"tick", textContent:"✓" }),
+    el("span", { className:"what" }, el("span", { className:"set" }), el("small", { textContent: item.text })));
+  const row = el("div", { className:"item" }, button);
+  row.dataset.id = item.id;
+  return row;
+}
+
+// Update the list in place, so a line that is sliding away isn't redrawn mid-move.
+function renderTodo() {
+  const list = $("todolist"), rows = new Map([...list.querySelectorAll(".item")].map(r => [r.dataset.id, r]));
+  list.querySelector(".allset")?.remove();
+  rows.forEach((row, id) => { if (!leaving.has(id) && !todo.some(t => t.id === id)) row.remove(); });
+  let after = null;
+  for (const item of todo) {
+    const row = rows.get(item.id) || todoRow(item);
+    row.querySelector(".set").replaceChildren(...swatches(item.text));
+    if (leaving.has(item.id)) continue;   // undone mid-slide: leave it until it's gone
+    // Only move a row that is out of place: moving one restarts its animation.
+    let spot = after ? after.nextSibling : list.firstChild;
+    while (spot && leaving.has(spot.dataset.id)) spot = spot.nextSibling;
+    if (row !== spot) list.insertBefore(row, spot);
+    after = row;
+  }
+  const left = todo.filter(t => !leaving.has(t.id)).length;
+  $("todocount").textContent = left ? `${left} left · tap when done` : "Nothing on the list";
+  if (!list.children.length && removed.length) list.append(el("div", { className:"allset", textContent:"All set ✓" }));
+}
+
+// Tick pops, then the line slides off and the ones below move up.
+function tick(item, row) {
+  if (leaving.has(item.id)) return;
+  leaving.add(item.id);
+  removed.push(item);
+  row.classList.add("ticked");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const height = row.offsetHeight + "px", gone = { transform:"translateX(110%)", opacity:0 };
+  const slide = row.animate([{ height, transform:"none", opacity:1 }, { height, ...gone, offset:.55 },
+    { height:"0px", marginTop:"0px", ...gone }], { duration: still ? 1 : 600, delay: still ? 0 : 280, easing:"ease", fill:"forwards" });
+  const done = () => {
+    if (!row.isConnected) return;
+    leaving.delete(item.id); row.remove(); renderTodo();
+  };
+  slide.onfinish = done;
+  setTimeout(done, 1200);   // in case the screen was off and the animation never ran
+  showUndo();
+  renderTodo();
+  // Saved right away, so closing the app mid-animation doesn't lose it.
+  store.deleteTodo(item.id).catch(() => alert("Couldn't remove that."));
 }
 
 // Puts removed lines back, newest first, until the app is closed or reloaded.
@@ -263,6 +326,7 @@ $("undo").onclick = () => {
   const item = removed.pop();
   if (item) store.saveTodo(item).catch(() => alert("Couldn't bring that back."));
   showUndo();
+  renderTodo();
 };
 
 function showTodo(items) {
@@ -273,7 +337,10 @@ function showTodo(items) {
 $("todoform").onsubmit = e => {
   e.preventDefault();
   const text = $("todotext").value.trim();
-  if (!text) return;
+  const tooMany = colorsIn(text).length > 4;
+  $("todonote").hidden = !tooMany;
+  $("todonote").textContent = tooMany ? "One AMS holds 4 colors. Add the rest as a second line." : "";
+  if (!colorsIn(text).length || tooMany) return;
   // Not awaited: offline, it finishes only once the signal returns.
   store.saveTodo({ id: crypto.randomUUID().slice(0, 8), text, at: Date.now() }).catch(() => alert("Couldn't save that."));
   $("todotext").value = "";
@@ -422,6 +489,7 @@ if (!store.configured) {
     $("signin").hidden = !!user;
     $("app").hidden = $("signout").hidden = !user;
     printers = []; myColors = []; todo = []; removed = []; openId = null;
+    leaving.clear(); $("todolist").replaceChildren(); $("todonote").hidden = true;
     showUndo();
     $("todotext").value = "";
     document.body.classList.remove("sheet");
