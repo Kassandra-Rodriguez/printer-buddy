@@ -49,6 +49,8 @@
   .box { width:28px; height:28px; flex:none; border:2px solid var(--dim); border-radius:8px; }
   .dot { width:20px; height:20px; flex:none; border:1px solid var(--line); border-radius:5px; }
   .what { flex:1; min-width:0; overflow-wrap:anywhere; }
+  #todoundo { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:8px; }
+  #todoundo span { min-width:0; overflow-wrap:anywhere; }
   #todoform { display:flex; gap:8px; margin-top:10px; }
   #todoform input { flex:1; min-width:0; }
   /* Phone: the panel covers the screen only after you tap a printer. */
@@ -108,6 +110,10 @@
     <section id="todo" aria-label="Colors to set up">
       <div class="row"><strong>To set up</strong><span id="todocount" class="dim"></span></div>
       <div id="todolist"></div>
+      <div id="todoundo" hidden>
+        <span id="undotext" class="dim" role="status"></span>
+        <button type="button" id="undo">Undo</button>
+      </div>
       <form id="todoform">
         <input id="todotext" placeholder="Type a color, e.g. Green PLA" aria-label="Color to set up" maxlength="80" autocomplete="off" enterkeyhint="done">
         <button class="primary">Add</button>
@@ -126,7 +132,7 @@ const COLORS = [["Black","#111111"],["White","#ffffff"],["Gray","#8e9089"],["Sil
 const MATERIALS = ["PLA","PETG","ABS","ASA","TPU","PA","PC","Support","Other"];
 const PLATES = ["Textured PEI","Smooth PEI","Cool Plate","SuperTack","Engineering","High Temp","Other"];
 
-let printers = [], myColors = [], todo = [], openId = null, slotAt = [0, 0];
+let printers = [], myColors = [], todo = [], removed = [], openId = null, slotAt = [0, 0];
 const timers = new Map();   // printers waiting a moment before being saved
 
 const draft = { hex:"#888888", name:"" };   // the color being added
@@ -237,10 +243,27 @@ function renderTodo() {
     const dot = el("span", { className:"dot" }), color = swatchFor(item.text);
     if (color) dot.style.background = color.hex;
     return el("button", { type:"button", ariaLabel:"Remove " + item.text,
-        onclick: () => store.deleteTodo(item.id).catch(() => alert("Couldn't remove that.")) },
+        onclick: () => {
+          removed.push(item);
+          showUndo();
+          store.deleteTodo(item.id).catch(() => alert("Couldn't remove that."));
+        } },
       el("span", { className:"box" }), dot, el("span", { className:"what", textContent: item.text }));
   }));
 }
+
+// Puts removed lines back, newest first, until the app is closed or reloaded.
+function showUndo() {
+  const last = removed.at(-1);
+  $("todoundo").hidden = !last;
+  $("undotext").textContent = last ? `Removed “${last.text}”` : "";
+}
+
+$("undo").onclick = () => {
+  const item = removed.pop();
+  if (item) store.saveTodo(item).catch(() => alert("Couldn't bring that back."));
+  showUndo();
+};
 
 function showTodo(items) {
   todo = items.sort((a, b) => a.at - b.at);
@@ -398,7 +421,8 @@ if (!store.configured) {
   store.onUser(user => {
     $("signin").hidden = !!user;
     $("app").hidden = $("signout").hidden = !user;
-    printers = []; myColors = []; todo = []; openId = null;
+    printers = []; myColors = []; todo = []; removed = []; openId = null;
+    showUndo();
     $("todotext").value = "";
     document.body.classList.remove("sheet");
     if (!user) { $("board").replaceChildren(); $("editor").replaceChildren(); $("count").textContent = ""; return; }
